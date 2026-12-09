@@ -1,6 +1,12 @@
 # Dziennik — iOS app
 
-This is a native SwiftUI iOS app project. Open `LibrusDiary.xcodeproj` in Xcode on a Mac, select an iPhone simulator or device, choose a signing team, then run the `LibrusDiary` target.
+This is a native SwiftUI iOS app project. Open `LibrusDiary.xcodeproj` in Xcode on a Mac and run the `LibrusDiary` target.
+
+## Unsigned IPA from GitHub Actions
+
+The `iOS unsigned IPA` workflow builds the device app without code signing, packages it as `LibrusDiary-unsigned.ipa`, and publishes it as a workflow artifact. Download the artifact from the completed Actions run.
+
+The IPA is unsigned and cannot be installed directly on an iPhone. It must be signed with a development or distribution certificate and a matching provisioning profile before installation. This workflow does not need Apple signing secrets.
 
 ## Implemented
 
