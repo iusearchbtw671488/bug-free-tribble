@@ -399,6 +399,7 @@ final class LibrusStore: ObservableObject {
             let subjectId = refId(lesson?["Subject"])
             title = string(type?["Name"]) ?? "Attendance"
             subtitle = string(lookup("Subjects", subjectId)?["Name"]) ?? ""
+            details["Subject"] = subtitle
             details["Lesson"] = string(row["LessonNo"]) ?? ""
             details["Presence"] = string(type?["IsPresenceKind"]) ?? ""
         case .timetable:
@@ -408,6 +409,9 @@ final class LibrusStore: ObservableObject {
             title = string(lookup("Subjects", subjectId)?["Name"]) ?? "Lesson"
             subtitle = [string(row["HourFrom"]), personName(lookup("Users", teacherId)), string(lookup("Classrooms", roomId)?["Name"])].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             date = string(row["Date"]) ?? date
+            details["Teacher"] = personName(lookup("Users", teacherId))
+            details["Room"] = string(lookup("Classrooms", roomId)?["Name"]) ?? ""
+            details["Original teacher"] = personName(lookup("Users", refId(row["OrgTeacher"])))
             details["LessonNo"] = string(row["LessonNo"]) ?? ""
             details["HourFrom"] = string(row["HourFrom"]) ?? ""
             details["HourTo"] = string(row["HourTo"]) ?? ""
@@ -422,9 +426,18 @@ final class LibrusStore: ObservableObject {
             details["Teacher"] = personName(lookup("Users", refId(row["Teacher"])))
             details["Due date"] = string(row["DueDate"]) ?? ""
         case .agenda:
-            title = string(row["Content"]) ?? string(row["CategoryName"]) ?? "Agenda"
-            subtitle = string(row["Date"]) ?? ""
+            let categoryName = string(row["CategoryName"]) ?? ""
+            let content = string(row["Content"]) ?? string(row["Text"]) ?? ""
+            let categoryIsTest = ["sprawdzian", "kartkówka", "test", "exam", "quiz"].contains {
+                categoryName.localizedCaseInsensitiveContains($0)
+            }
+            title = categoryIsTest ? categoryName : (content.isEmpty ? (categoryName.isEmpty ? "Agenda" : categoryName) : content)
+            subtitle = categoryIsTest ? content : (string(row["Date"]) ?? "")
             details["Time"] = string(row["TimeFrom"]) ?? ""
+            details["Category"] = categoryName
+            details["Description"] = string(row["Description"]) ?? string(row["Details"]) ?? content
+            details["Subject"] = string(lookup("Subjects", refId(row["Subject"]))?["Name"]) ?? ""
+            details["LessonNo"] = string(row["LessonNo"]) ?? ""
         case .message:
             title = string(row["topic"]) ?? string(row["Topic"]) ?? "Message"
             let sender = string(row["senderName"]) ?? [string(row["senderFirstName"]), string(row["senderLastName"])].compactMap { $0 }.joined(separator: " ")
@@ -440,7 +453,9 @@ final class LibrusStore: ObservableObject {
             title = string(row["Topic"]) ?? "Lesson"
             let lessonId = refId(row["Lesson"])
             let lesson = lookup("Lessons", lessonId)
-            subtitle = [string(lookup("Subjects", refId(lesson?["Subject"]))?["Name"]), string(row["Date"])].compactMap { $0 }.joined(separator: " · ")
+            let subjectName = string(lookup("Subjects", refId(lesson?["Subject"]))?["Name"]) ?? ""
+            subtitle = [subjectName, string(row["Date"])].compactMap { $0 }.joined(separator: " · ")
+            details["Subject"] = subjectName
         case .justification:
             title = string(row["messageFromParent"]) ?? "Absence justification"
             subtitle = string(row["justificationStatus"]) ?? ""
@@ -473,7 +488,7 @@ final class LibrusStore: ObservableObject {
                 ?? string(lookup("Subjects", refId(row["Subject"]))?["Name"])
             title = cancelled ? "Cancelled lesson" : (subjectName ?? "Substitution")
             let substitutionTeacher = personName(lookup("Users", refId(row["Teacher"])))
-            subtitle = [string(row["HourFrom"]), substitutionTeacher, string(row["ClassroomSymbol"])].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            subtitle = [string(row["HourFrom"]), string(row["ClassroomSymbol"])].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             details["Date"] = string(row["Date"]) ?? ""
             details["Lesson"] = string(row["LessonNo"]) ?? ""
             details["Room"] = string(row["ClassroomSymbol"]) ?? ""
@@ -482,6 +497,7 @@ final class LibrusStore: ObservableObject {
             details["Original subject"] = string(row["OrgSubjectName"])
                 ?? string((row["OrgSubject"] as? [String: Any])?["Name"])
                 ?? string(lookup("Subjects", refId(row["OrgSubject"]))?["Name"]) ?? ""
+            details["Original teacher"] = personName(lookup("Users", refId(row["OrgTeacher"])))
             details["Teacher"] = substitutionTeacher
             details["HourFrom"] = string(row["HourFrom"]) ?? ""
             details["HourTo"] = string(row["HourTo"]) ?? ""

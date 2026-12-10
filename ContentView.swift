@@ -11,39 +11,57 @@ struct ContentView: View {
     @StateObject private var store = LibrusStore()
     @AppStorage("useDarkAppearance") private var useDarkAppearance = false
     @AppStorage("appLanguage") private var languageRaw = AppLanguage.polish.rawValue
+    @AppStorage("preferredDisplayName") private var displayName = ""
+    @AppStorage("displayNameConfigured") private var displayNameConfigured = false
     @State private var selectedTab: DiaryTab = .home
     @State private var showNotifications = false
     @State private var didRestore = false
+    @State private var hasCheckedSession = false
+    @State private var greetingIndex = Int.random(in: 0..<5)
 
     private var language: AppLanguage { AppLanguage(rawValue: languageRaw) ?? .polish }
     private var palette: DiaryPalette { DiaryPalette(isDark: useDarkAppearance) }
 
     var body: some View {
         Group {
-            if store.isConnected {
-                VStack(spacing: 0) {
-                    Group {
-                        switch selectedTab {
-                        case .home:
-                            DashboardScreen(store: store, language: language, palette: palette) { showNotifications = true }
-                        case .grades:
-                            EntryListScreen(section: .grade, store: store, language: language, palette: palette)
-                        case .schedule:
-                            EntryListScreen(section: .timetable, store: store, language: language, palette: palette)
-                        case .more:
-                            MoreScreen(store: store, language: language, palette: palette) { showNotifications = true }
-                        case .settings:
-                            SettingsScreen(store: store, languageRaw: $languageRaw, isDark: $useDarkAppearance, language: language, palette: palette)
-                        }
+            if !hasCheckedSession {
+                SessionCheckingScreen(language: language, palette: palette)
+            } else if store.isConnected {
+                if !displayNameConfigured {
+                    NameSetupScreen(language: language, palette: palette) { name in
+                        displayName = name
+                        displayNameConfigured = true
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    TabBar(selection: $selectedTab, language: language, palette: palette)
-                }
-                .background(palette.background.ignoresSafeArea())
-                .sheet(isPresented: $showNotifications) {
-                    NotificationsScreen(store: store, language: language, palette: palette)
-                        .presentationDetents([.medium, .large])
-                        .presentationDragIndicator(.visible)
+                } else {
+                    VStack(spacing: 0) {
+                        Group {
+                            switch selectedTab {
+                            case .home:
+                                DashboardScreen(store: store, displayName: displayName, greetingIndex: greetingIndex, language: language, palette: palette) { showNotifications = true }
+                            case .grades:
+                                EntryListScreen(section: .grade, store: store, language: language, palette: palette)
+                            case .attendance:
+                                EntryListScreen(section: .attendance, store: store, language: language, palette: palette)
+                            case .schedule:
+                                EntryListScreen(section: .timetable, store: store, language: language, palette: palette)
+                            case .more:
+                                MoreScreen(store: store, language: language, palette: palette) { showNotifications = true }
+                            case .settings:
+                                SettingsScreen(store: store, displayName: $displayName, languageRaw: $languageRaw, isDark: $useDarkAppearance, language: language, palette: palette)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .id(selectedTab)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .animation(.snappy(duration: 0.22), value: selectedTab)
+                        TabBar(selection: $selectedTab, language: language, palette: palette)
+                    }
+                    .background(palette.background.ignoresSafeArea())
+                    .sheet(isPresented: $showNotifications) {
+                        NotificationsScreen(store: store, language: language, palette: palette)
+                            .presentationDetents([.medium, .large])
+                            .presentationDragIndicator(.visible)
+                    }
                 }
             } else {
                 LoginScreen(store: store, languageRaw: $languageRaw, language: language, palette: palette)
@@ -55,6 +73,7 @@ struct ContentView: View {
             didRestore = true
             await store.restoreSession()
             store.startForegroundSync()
+            hasCheckedSession = true
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await store.sync() } }
@@ -63,13 +82,14 @@ struct ContentView: View {
 }
 
 private enum DiaryTab: CaseIterable, Identifiable {
-    case home, grades, schedule, more, settings
+    case home, grades, schedule, attendance, more, settings
     var id: Self { self }
     var symbol: String {
         switch self {
         case .home: "house"
         case .grades: "chart.bar"
         case .schedule: "calendar"
+        case .attendance: "checkmark.circle"
         case .more: "square.grid.2x2"
         case .settings: "gearshape"
         }
@@ -82,6 +102,8 @@ private enum DiaryTab: CaseIterable, Identifiable {
         case (.grades, .english): "Grades"
         case (.schedule, .polish): "Plan"
         case (.schedule, .english): "Schedule"
+        case (.attendance, .polish): "Frekwencja"
+        case (.attendance, .english): "Attendance"
         case (.more, .polish): "Więcej"
         case (.more, .english): "More"
         case (.settings, .polish): "Ustawienia"
@@ -98,6 +120,71 @@ private struct DiaryPalette {
     var secondary: Color { isDark ? Color(hex: 0xB8B8B8) : Color(hex: 0x666666) }
     var border: Color { isDark ? Color(hex: 0x383838) : Color(hex: 0xE5E5E5) }
     var accentSurface: Color { isDark ? Color(hex: 0x292929) : Color(hex: 0xE7E7E7) }
+}
+
+private struct SessionCheckingScreen: View {
+    let language: AppLanguage
+    let palette: DiaryPalette
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image("BrandMark").resizable().scaledToFit().padding(12)
+                .frame(width: 84, height: 84)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 26))
+            Text("librcust").font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(palette.primary)
+            ProgressView().tint(palette.primary)
+            Text(language == .polish ? "Sprawdzam sesję i synchronizuję dziennik…" : "Checking your session and syncing the diary…")
+                .font(.system(size: 13)).foregroundStyle(palette.secondary).multilineTextAlignment(.center)
+        }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.background.ignoresSafeArea())
+    }
+}
+
+private struct NameSetupScreen: View {
+    let language: AppLanguage
+    let palette: DiaryPalette
+    let onSave: (String) -> Void
+    @State private var enteredName = ""
+    @FocusState private var nameFieldFocused: Bool
+
+    private var cleanName: String {
+        enteredName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Spacer()
+            Image("BrandMark").resizable().scaledToFit().padding(11)
+                .frame(width: 76, height: 76).background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
+            VStack(spacing: 8) {
+                Text(language == .polish ? "Jak mamy Ci mówić?" : "What should we call you?")
+                    .font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(palette.primary)
+                    .multilineTextAlignment(.center)
+                Text(language == .polish ? "Twoje imię pojawi się na ekranie głównym." : "Your name will appear on the home screen.")
+                    .font(.system(size: 14)).foregroundStyle(palette.secondary).multilineTextAlignment(.center)
+            }
+            TextField(language == .polish ? "Twoje imię" : "Your name", text: $enteredName)
+                .textContentType(.givenName).textInputAutocapitalization(.words).autocorrectionDisabled()
+                .focused($nameFieldFocused).submitLabel(.done)
+                .onSubmit(saveName)
+                .padding(16).background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border, lineWidth: 1))
+            Button(action: saveName) {
+                Text(language == .polish ? "Kontynuuj" : "Continue")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(palette.background).frame(maxWidth: .infinity).padding(16)
+                    .background(palette.primary, in: RoundedRectangle(cornerRadius: 16))
+            }.buttonStyle(.plain).disabled(cleanName.isEmpty).opacity(cleanName.isEmpty ? 0.5 : 1)
+            Spacer()
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.background.ignoresSafeArea())
+            .onAppear { nameFieldFocused = true }
+    }
+
+    private func saveName() {
+        guard !cleanName.isEmpty else { return }
+        onSave(cleanName)
+    }
 }
 
 private struct LoginScreen: View {
@@ -169,22 +256,51 @@ private struct LoginScreen: View {
 
 private struct DashboardScreen: View {
     @ObservedObject var store: LibrusStore
+    let displayName: String
+    let greetingIndex: Int
     let language: AppLanguage
     let palette: DiaryPalette
     let onNotifications: () -> Void
+    @State private var selectedPlanDate = Calendar.current.startOfDay(for: Date())
 
-    private var todayKey: String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+    private var greeting: String {
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let polish = ["Dzień dobry, \(name)", "Miło Cię widzieć, \(name)", "Cześć, \(name)", "Witaj z powrotem, \(name)", "Gotowy na nowy dzień, \(name)"]
+        let english = ["Good morning, \(name)", "Nice to see you, \(name)", "Hey, \(name)", "Welcome back, \(name)", "Ready for a new day, \(name)"]
+        return (language == .polish ? polish : english)[greetingIndex]
+    }
+
+    private var selectedPlanKey: String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: selectedPlanDate)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
-    private var todayLessons: [DiaryEntry] {
-        store.entries(in: .timetable).filter { $0.date.hasPrefix(todayKey) }
+    private var selectedPlanLessons: [DiaryEntry] {
+        store.entries(in: .timetable).filter { $0.date.hasPrefix(selectedPlanKey) }
             .sorted { ($0.details["HourFrom"] ?? "") < ($1.details["HourFrom"] ?? "") }
     }
-    private var todaySubstitutions: [DiaryEntry] {
+    private var selectedPlanSubstitutions: [DiaryEntry] {
         store.entries(in: .substitution).filter {
-            ($0.details["Date"] ?? $0.date).hasPrefix(todayKey) || ($0.details["OrgDate"] ?? "").hasPrefix(todayKey)
+            ($0.details["Date"] ?? $0.date).hasPrefix(selectedPlanKey) || ($0.details["OrgDate"] ?? "").hasPrefix(selectedPlanKey)
         }
+    }
+    private var selectedPlanEvents: [DiaryEntry] {
+        store.entries(in: .agenda).filter { sameCalendarDay($0.date, selectedPlanKey) }
+    }
+    private var planTitle: String {
+        if Calendar.current.isDateInToday(selectedPlanDate) {
+            return language == .polish ? "Plan na dziś" : "Today's schedule"
+        }
+        return selectedPlanDate.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: language.rawValue)))
+    }
+
+    private func movePlanDate(by days: Int) {
+        guard let nextDate = Calendar.current.date(byAdding: .day, value: days, to: selectedPlanDate) else { return }
+        withAnimation(.snappy(duration: 0.25)) { selectedPlanDate = nextDate }
+        let calendar = Calendar(identifier: .iso8601)
+        let targetWeek = calendar.dateInterval(of: .weekOfYear, for: nextDate)?.start ?? nextDate
+        let difference = calendar.dateComponents([.day], from: store.weekStart, to: targetWeek).day ?? 0
+        let weeks = difference / 7
+        if weeks != 0 { Task { await store.shiftWeek(by: weeks) } }
     }
 
     var body: some View {
@@ -195,8 +311,7 @@ private struct DashboardScreen: View {
                         .frame(width: 48, height: 48).background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 3) {
                         Text("librcust").font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(palette.primary)
-                        Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: language.rawValue))))
-                            .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                        Text("vorzik").font(.system(size: 10, weight: .semibold, design: .rounded)).tracking(1.7).foregroundStyle(palette.secondary)
                     }
                     Spacer()
                     Button(action: onNotifications) {
@@ -205,31 +320,62 @@ private struct DashboardScreen: View {
                             .overlay(Circle().stroke(palette.border, lineWidth: 1))
                     }
                 }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(greeting).font(.system(size: 25, weight: .bold, design: .rounded)).foregroundStyle(palette.primary)
+                        .contentTransition(.opacity)
+                    Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: language.rawValue))))
+                        .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                }
                 if store.isLoading { ProgressView().tint(palette.primary) }
                 if let error = store.errorMessage { ErrorCard(message: error, palette: palette) }
 
                 VStack(alignment: .leading, spacing: 13) {
-                    HStack {
-                        SectionHeading(title: language == .polish ? "Plan na dziś" : "Today's schedule", trailing: "", palette: palette)
-                        Spacer()
-                        Text("\(todayLessons.count) \(language == .polish ? "lekcji" : "lessons")")
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(palette.secondary)
+                    HStack(spacing: 10) {
+                        Button { movePlanDate(by: -1) } label: {
+                            Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.primary).frame(width: 34, height: 34)
+                                .background(palette.background, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isLoading)
+                        .accessibilityLabel(language == .polish ? "Poprzedni dzień" : "Previous day")
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(planTitle).font(.system(size: 16, weight: .semibold)).foregroundStyle(palette.primary)
+                            Text("\(selectedPlanLessons.count) \(language == .polish ? "lekcji" : "lessons")")
+                                .font(.system(size: 11, weight: .medium)).foregroundStyle(palette.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Button { movePlanDate(by: 1) } label: {
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.primary).frame(width: 34, height: 34)
+                                .background(palette.background, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.isLoading)
+                        .accessibilityLabel(language == .polish ? "Następny dzień" : "Next day")
                     }
-                    if todayLessons.isEmpty && todaySubstitutions.isEmpty {
-                        EmptyCard(text: language == .polish ? "Brak lekcji na dziś" : "No lessons today", palette: palette)
+                    if selectedPlanLessons.isEmpty && selectedPlanSubstitutions.isEmpty && selectedPlanEvents.isEmpty {
+                        EmptyCard(text: language == .polish ? "Brak lekcji w tym dniu" : "No lessons on this day", palette: palette)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    ForEach(todayLessons) { lesson in
+                    ForEach(selectedPlanLessons) { lesson in
                         let number = lesson.details["LessonNo"] ?? lesson.details["Lesson"] ?? ""
-                        let replacement = todaySubstitutions.first {
+                        let replacement = selectedPlanSubstitutions.first {
                             ($0.details["OrgLessonNo"] ?? $0.details["Lesson"] ?? "") == number && !number.isEmpty
                         }
-                        TimetableCard(entry: lesson, substitution: replacement, language: language, palette: palette)
+                        TimetableCard(entry: lesson, substitution: replacement, lessonEvents: matchingAgendaEvents(for: lesson, on: selectedPlanKey, from: selectedPlanEvents), language: language, palette: palette)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    ForEach(todaySubstitutions.filter { item in
+                    ForEach(selectedPlanSubstitutions.filter { item in
                         let originalNumber = item.details["OrgLessonNo"] ?? item.details["Lesson"] ?? ""
-                        return originalNumber.isEmpty || !todayLessons.contains { ($0.details["LessonNo"] ?? "") == originalNumber }
-                    }) { TimetableCard(entry: $0, substitution: $0, language: language, palette: palette) }
-                }.padding(17).cardStyle(palette)
+                        return originalNumber.isEmpty || !selectedPlanLessons.contains { ($0.details["LessonNo"] ?? "") == originalNumber }
+                    }) { TimetableCard(entry: $0, substitution: $0, lessonEvents: [], language: language, palette: palette) }
+                    ForEach(unmatchedAgendaEvents(lessons: selectedPlanLessons, dateKey: selectedPlanKey, events: selectedPlanEvents)) { event in
+                        AgendaEventCard(event: event, language: language, palette: palette)
+                    }
+                }
+                .padding(17).cardStyle(palette)
+                .animation(.snappy(duration: 0.25), value: selectedPlanDate)
 
                 HStack(spacing: 10) {
                     SummaryTile(title: language == .polish ? "Oceny" : "Grades", value: "\(store.entries(in: .grade).count)", symbol: "star", palette: palette)
@@ -258,7 +404,7 @@ private struct EntryListScreen: View {
     @ObservedObject var store: LibrusStore
     let language: AppLanguage
     let palette: DiaryPalette
-    @State private var selectedEntry: DiaryEntry?
+    var usesParentNavigation = false
     @State private var selectedSubject: String?
     @State private var selectedCategory: String?
     @State private var selectedDay = Date()
@@ -286,6 +432,9 @@ private struct EntryListScreen: View {
             ($0.details["Date"] ?? $0.date).hasPrefix(dayKey) || ($0.details["OrgDate"] ?? "").hasPrefix(dayKey)
         }
     }
+    private var agendaEvents: [DiaryEntry] {
+        store.entries(in: .agenda).filter { sameCalendarDay($0.date, dayKey) }
+    }
     private var filteredEntries: [DiaryEntry] {
         store.entries(in: section).filter {
             (selectedSubject == nil || $0.details["Subject"] == selectedSubject) &&
@@ -294,6 +443,16 @@ private struct EntryListScreen: View {
     }
 
     var body: some View {
+        Group {
+            if usesParentNavigation {
+                listContent
+            } else {
+                NavigationStack { listContent }
+            }
+        }
+    }
+
+    private var listContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Header(title: section.title(language), subtitle: section == .timetable ? (language == .polish ? "Twój tydzień" : "Your week") : "\(filteredEntries.count)", palette: palette)
@@ -337,22 +496,26 @@ private struct EntryListScreen: View {
                         HStack(spacing: 8) {
                             Menu {
                                 Button(language == .polish ? "Wszystkie przedmioty" : "All subjects") { selectedSubject = nil; selectedCategory = nil }
-                                ForEach(subjects, id: \.self) { subject in Button(subject) { selectedSubject = subject; selectedCategory = nil } }
+                                ForEach(subjects, id: \.self) { subject in
+                                    Button(friendlyDisplayText(subject)) { selectedSubject = subject; selectedCategory = nil }
+                                }
                             } label: {
-                                FilterChipLabel(title: selectedSubject ?? (language == .polish ? "Przedmiot" : "Subject"), selected: selectedSubject != nil, palette: palette)
+                                FilterChipLabel(title: friendlyDisplayText(selectedSubject ?? (language == .polish ? "Przedmiot" : "Subject")), selected: selectedSubject != nil, palette: palette)
                             }
                             Menu {
                                 Button(language == .polish ? "Wszystkie kategorie" : "All categories") { selectedCategory = nil }
-                                ForEach(categories, id: \.self) { category in Button(category) { selectedCategory = category } }
+                                ForEach(categories, id: \.self) { category in
+                                    Button(friendlyDisplayText(category)) { selectedCategory = category }
+                                }
                             } label: {
-                                FilterChipLabel(title: selectedCategory ?? (language == .polish ? "Kategoria" : "Category"), selected: selectedCategory != nil, palette: palette)
+                                FilterChipLabel(title: friendlyDisplayText(selectedCategory ?? (language == .polish ? "Kategoria" : "Category")), selected: selectedCategory != nil, palette: palette)
                             }
                         }
                     }
                 }
 
                 if section == .timetable {
-                    if lessons.isEmpty && substitutions.isEmpty {
+                    if lessons.isEmpty && substitutions.isEmpty && agendaEvents.isEmpty {
                         EmptyCard(text: store.unavailableSections.contains(.timetable)
                                   ? (language == .polish ? "Plan jest chwilowo niedostępny." : "The timetable is temporarily unavailable.")
                                   : (language == .polish ? "Brak lekcji w tym dniu" : "No lessons on this day"), palette: palette)
@@ -362,12 +525,29 @@ private struct EntryListScreen: View {
                         let replacement = substitutions.first {
                             ($0.details["OrgLessonNo"] ?? $0.details["Lesson"] ?? "") == number && !number.isEmpty
                         }
-                        TimetableCard(entry: lesson, substitution: replacement, language: language, palette: palette)
+                        NavigationLink {
+                            EntryDetailScreen(entry: replacement ?? lesson, store: store, language: language, palette: palette)
+                                .toolbar(.visible, for: .navigationBar)
+                                .navigationTitle((replacement ?? lesson).section.title(language))
+                        } label: {
+                            TimetableCard(entry: lesson, substitution: replacement, lessonEvents: matchingAgendaEvents(for: lesson, on: dayKey, from: agendaEvents), language: language, palette: palette)
+                        }.buttonStyle(.plain)
                     }
                     ForEach(substitutions.filter { item in
                         let originalNumber = item.details["OrgLessonNo"] ?? item.details["Lesson"] ?? ""
                         return originalNumber.isEmpty || !lessons.contains { ($0.details["LessonNo"] ?? "") == originalNumber }
-                    }) { TimetableCard(entry: $0, substitution: $0, language: language, palette: palette) }
+                    }) { item in
+                        NavigationLink {
+                            EntryDetailScreen(entry: item, store: store, language: language, palette: palette)
+                                .toolbar(.visible, for: .navigationBar)
+                                .navigationTitle(item.section.title(language))
+                        } label: {
+                        TimetableCard(entry: item, substitution: item, lessonEvents: [], language: language, palette: palette)
+                        }.buttonStyle(.plain)
+                    }
+                    ForEach(unmatchedAgendaEvents(lessons: lessons, dateKey: dayKey, events: agendaEvents)) { event in
+                        AgendaEventCard(event: event, language: language, palette: palette)
+                    }
                 } else {
                     if filteredEntries.isEmpty {
                         let unavailable = store.unavailableSections.contains(section)
@@ -376,7 +556,11 @@ private struct EntryListScreen: View {
                                   : (language == .polish ? "Brak wpisów." : "No entries."), palette: palette)
                     }
                     ForEach(filteredEntries) { entry in
-                        Button { selectedEntry = entry } label: {
+                        NavigationLink {
+                            EntryDetailScreen(entry: entry, store: store, language: language, palette: palette)
+                                .toolbar(.visible, for: .navigationBar)
+                                .navigationTitle(entry.section.title(language))
+                        } label: {
                             EntryRow(entry: entry, language: language, palette: palette).padding(16).cardStyle(palette)
                         }.buttonStyle(.plain)
                     }
@@ -385,16 +569,15 @@ private struct EntryListScreen: View {
             }.padding(20)
         }
         .refreshable { await store.sync() }
-        .sheet(item: $selectedEntry) { entry in
-            EntryDetailScreen(entry: entry, store: store, language: language, palette: palette)
-                .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        }
         .onAppear {
             if !weekdays.contains(where: { Calendar.current.isDate($0, inSameDayAs: selectedDay) }),
                let firstWeekday = weekdays.first {
                 selectedDay = firstWeekday
             }
         }
+        .navigationTitle(usesParentNavigation ? section.title(language) : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(usesParentNavigation ? .visible : .hidden, for: .navigationBar)
     }
 }
 
@@ -403,7 +586,7 @@ private struct MoreScreen: View {
     let language: AppLanguage
     let palette: DiaryPalette
     let onNotifications: () -> Void
-    private let sections: [DiarySection] = [.note, .attendance, .justification, .homework, .agenda, .message, .announcement, .realization, .trip, .schoolFile, .library, .freeDay, .substitution, .luckyNumber]
+    private let sections: [DiarySection] = [.note, .justification, .homework, .agenda, .message, .announcement, .realization, .trip, .schoolFile, .library, .freeDay, .substitution, .luckyNumber]
 
     var body: some View {
         NavigationStack {
@@ -414,7 +597,7 @@ private struct MoreScreen: View {
                 }
                 ForEach(sections) { section in
                     NavigationLink {
-                        EntryListScreen(section: section, store: store, language: language, palette: palette)
+                        EntryListScreen(section: section, store: store, language: language, palette: palette, usesParentNavigation: true)
                     } label: {
                         HStack {
                             Text(section.title(language))
@@ -456,6 +639,7 @@ private struct NotificationsScreen: View {
 
 private struct SettingsScreen: View {
     @ObservedObject var store: LibrusStore
+    @Binding var displayName: String
     @Binding var languageRaw: String
     @Binding var isDark: Bool
     let language: AppLanguage
@@ -466,6 +650,14 @@ private struct SettingsScreen: View {
             VStack(alignment: .leading, spacing: 18) {
                 Header(title: language == .polish ? "Ustawienia" : "Settings",
                        subtitle: store.username, palette: palette)
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(language == .polish ? "Twoje imię" : "Your name")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(palette.primary)
+                    TextField(language == .polish ? "Imię wyświetlane na ekranie głównym" : "Name shown on the home screen", text: $displayName)
+                        .textContentType(.givenName).textInputAutocapitalization(.words).autocorrectionDisabled()
+                        .padding(14).background(palette.background, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border, lineWidth: 1))
+                }.padding(16).cardStyle(palette)
                 VStack(spacing: 0) {
                     Toggle(language == .polish ? "Ciemny motyw" : "Dark theme", isOn: $isDark)
                         .font(.system(size: 15, weight: .medium)).tint(palette.primary).padding(17)
@@ -509,12 +701,43 @@ private struct EntryDetailScreen: View {
     @State private var messageContent: String?
     @State private var messageLoaded = false
 
+    private var visibleDetailKeys: [String] {
+        let allowed: Set<String>
+        switch entry.section {
+        case .grade: allowed = ["Subject", "Teacher", "Category", "Weight", "Comments", "Semester"]
+        case .note: allowed = ["Teacher", "Category", "Sentiment"]
+        case .attendance: allowed = ["Subject", "Lesson", "Presence"]
+        case .timetable: allowed = ["Teacher", "Original teacher", "Room", "HourFrom", "HourTo", "LessonNo", "Original subject"]
+        case .homework: allowed = ["Teacher", "Due date"]
+        case .agenda: allowed = ["Time", "Subject", "Category", "Description", "LessonNo"]
+        case .message: allowed = []
+        case .announcement: allowed = ["Content"]
+        case .realization: allowed = ["Subject", "Topic"]
+        case .justification: allowed = ["Date from", "Date to", "Status"]
+        case .trip: allowed = ["Route", "Coordinator"]
+        case .schoolFile: allowed = ["File status"]
+        case .library: allowed = ["Due date"]
+        case .freeDay: allowed = []
+        case .substitution: allowed = ["Teacher", "Original teacher", "Room", "HourFrom", "HourTo", "OrgDate", "OrgLessonNo", "Original subject"]
+        case .luckyNumber: allowed = []
+        }
+        return entry.details.keys.filter { key in
+            guard allowed.contains(key), let value = entry.details[key] else { return false }
+            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !normalized.isEmpty && !["-1", "null", "undefined", "none"].contains(normalized)
+        }.sorted()
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Header(title: entry.title, subtitle: entry.section.title(language), palette: palette)
-                if !entry.subtitle.isEmpty { Text(entry.subtitle).font(.system(size: 15)).foregroundStyle(palette.secondary) }
-                if !entry.date.isEmpty { DetailRow(label: language == .polish ? "Data" : "Date", value: entry.date, palette: palette) }
+                Header(title: friendlyDisplayText(entry.title), subtitle: entry.section.title(language), palette: palette)
+                if !entry.subtitle.isEmpty {
+                    Text(friendlyDisplayText(entry.subtitle)).font(.system(size: 15)).foregroundStyle(palette.secondary)
+                }
+                if !entry.date.isEmpty {
+                    DetailRow(label: language == .polish ? "Data" : "Date", value: friendlyDateText(entry.date, language), palette: palette)
+                }
                 if entry.section == .message {
                     if let messageContent {
                         DetailRow(label: language == .polish ? "Treść" : "Message", value: messageContent, palette: palette)
@@ -525,11 +748,12 @@ private struct EntryDetailScreen: View {
                         ProgressView().tint(palette.primary)
                     }
                 }
-                ForEach(entry.details.keys.sorted(), id: \.self) { key in
+                ForEach(visibleDetailKeys, id: \.self) { key in
                     let value = entry.details[key] ?? ""
-                    if !value.isEmpty && key != "Message ID" && key != "Mailbox" && key != "Content" {
-                        DetailRow(label: translatedField(key, language), value: translatedValue(key, value, language), palette: palette)
-                    }
+                    let displayValue = key.localizedCaseInsensitiveContains("date") || key == "Due date"
+                        ? friendlyDateText(value, language)
+                        : friendlyDisplayText(translatedValue(key, value, language))
+                    DetailRow(label: translatedField(key, language), value: displayValue, palette: palette)
                 }
             }.padding(20)
         }.background(palette.background)
@@ -575,6 +799,7 @@ private struct FilterChipLabel: View {
 private struct TimetableCard: View {
     let entry: DiaryEntry
     let substitution: DiaryEntry?
+    let lessonEvents: [DiaryEntry]
     let language: AppLanguage
     let palette: DiaryPalette
 
@@ -585,6 +810,44 @@ private struct TimetableCard: View {
     private var original: String {
         substitution?.details["Original subject"] ?? substitution?.details["OriginalSubject"]
             ?? entry.details["Original subject"] ?? ""
+    }
+    private var previousTeacher: String {
+        let fallbackTeacher = substitution == nil ? nil : entry.details["Teacher"]
+        return [substitution?.details["Original teacher"], entry.details["Original teacher"], fallbackTeacher]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+    }
+    private var currentTeacher: String {
+        let fallbackTeacher = substitution == nil ? entry.details["Teacher"] : nil
+        return [substitution?.details["Teacher"], fallbackTeacher]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+    }
+    private var teacherChanged: Bool {
+        !previousTeacher.isEmpty && !currentTeacher.isEmpty &&
+        previousTeacher.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(
+            currentTeacher.trimmingCharacters(in: .whitespacesAndNewlines)
+        ) != .orderedSame
+    }
+    private var substitutionMeta: String {
+        let changedLesson = substitution ?? (entry.section == .substitution ? entry : nil)
+        let time = changedLesson?.details["HourFrom"] ?? entry.details["HourFrom"] ?? ""
+        let room = changedLesson?.details["Room"] ?? entry.details["Room"] ?? ""
+        return [time, room].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    @ViewBuilder private var teacherLine: some View {
+        if teacherChanged {
+            HStack(spacing: 6) {
+                Text(previousTeacher).strikethrough(true, color: palette.secondary)
+                Image(systemName: "arrow.right").font(.system(size: 9, weight: .semibold))
+                Text(currentTeacher).fontWeight(.semibold)
+            }.font(.system(size: 11)).foregroundStyle(palette.secondary)
+        } else if !currentTeacher.isEmpty {
+            Text(currentTeacher).font(.system(size: 11)).foregroundStyle(palette.secondary)
+        } else if !previousTeacher.isEmpty {
+            Text(previousTeacher).font(.system(size: 11)).foregroundStyle(palette.secondary)
+        }
     }
 
     var body: some View {
@@ -600,26 +863,111 @@ private struct TimetableCard: View {
                     Text(language == .polish ? "ZASTĘPSTWO" : "SUBSTITUTION")
                         .font(.system(size: 9, weight: .bold)).tracking(1.1).foregroundStyle(palette.secondary)
                 }
-                Text(entry.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.primary)
-                    .strikethrough(entry.section == .timetable && substitution != nil, color: palette.secondary)
+                Text(friendlyDisplayText(entry.title)).font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.primary)
+                    .strikethrough(entry.section == .timetable && substitution != nil &&
+                                   friendlyDisplayText(substitution?.title ?? "") != friendlyDisplayText(entry.title), color: palette.secondary)
                 if let substitution, entry.section == .timetable {
-                    Text(substitution.title).font(.system(size: 14, weight: .bold)).foregroundStyle(palette.primary)
-                    if !original.isEmpty {
+                    if friendlyDisplayText(substitution.title) != friendlyDisplayText(entry.title) {
+                        Text(friendlyDisplayText(substitution.title)).font(.system(size: 14, weight: .bold)).foregroundStyle(palette.primary)
+                    }
+                    teacherLine
+                    if !original.isEmpty && friendlyDisplayText(original) != friendlyDisplayText(entry.title) {
                         Text((language == .polish ? "Było: " : "Was: ") + original)
                             .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     }
-                    if !substitution.subtitle.isEmpty { Text(substitution.subtitle).font(.system(size: 11)).foregroundStyle(palette.secondary) }
+                    if !substitutionMeta.isEmpty {
+                        Text(friendlyDisplayText(substitutionMeta)).font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    }
                 } else {
+                    if isSubstitution { teacherLine }
                     if isSubstitution && !original.isEmpty {
                         Text((language == .polish ? "Było: " : "Was: ") + original)
                             .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     }
-                    if !entry.subtitle.isEmpty {
-                        Text(entry.subtitle).font(.system(size: 12)).foregroundStyle(palette.secondary).lineLimit(2)
+                    if isSubstitution && !substitutionMeta.isEmpty {
+                        Text(friendlyDisplayText(substitutionMeta)).font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    } else if !entry.subtitle.isEmpty {
+                        Text(friendlyDisplayText(entry.subtitle)).font(.system(size: 12)).foregroundStyle(palette.secondary).lineLimit(2)
                     }
+                }
+                ForEach(lessonEvents) { event in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc.text.magnifyingglass").font(.system(size: 11, weight: .semibold))
+                            Text(friendlyDisplayText(event.title)).font(.system(size: 12, weight: .semibold))
+                            if let time = event.details["Time"], !time.isEmpty {
+                                Text(time).font(.system(size: 10, weight: .medium)).foregroundStyle(palette.secondary)
+                            }
+                        }.foregroundStyle(palette.primary)
+                        let description = event.details["Description"] ?? ""
+                        if !description.isEmpty && friendlyDisplayText(description) != friendlyDisplayText(event.title) {
+                            Text(friendlyDisplayText(description)).font(.system(size: 11)).foregroundStyle(palette.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.background, in: RoundedRectangle(cornerRadius: 11))
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if isSubstitution { Image(systemName: "arrow.triangle.swap").font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.primary) }
+        }.padding(13).background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border, lineWidth: 1))
+    }
+}
+
+private func sameCalendarDay(_ rawDate: String, _ dateKey: String) -> Bool {
+    rawDate.count >= 10 && String(rawDate.prefix(10)) == dateKey
+}
+
+private func matchingAgendaEvents(for lesson: DiaryEntry, on dateKey: String, from events: [DiaryEntry]) -> [DiaryEntry] {
+    events.filter { event in
+        guard sameCalendarDay(event.date, dateKey) else { return false }
+        let eventLesson = event.details["LessonNo"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lessonNo = (lesson.details["LessonNo"] ?? lesson.details["Lesson"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !eventLesson.isEmpty { return !lessonNo.isEmpty && eventLesson == lessonNo }
+
+        let eventSubject = event.details["Subject"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lessonSubject = (lesson.details["Subject"] ?? lesson.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let eventTime = event.details["Time"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lessonTime = lesson.details["HourFrom"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !eventSubject.isEmpty {
+            let sameSubject = eventSubject.localizedCaseInsensitiveCompare(lessonSubject) == .orderedSame
+            return sameSubject && (eventTime.isEmpty || (!lessonTime.isEmpty && eventTime.hasPrefix(lessonTime)))
+        }
+
+        return !eventTime.isEmpty && !lessonTime.isEmpty && eventTime.hasPrefix(lessonTime)
+    }
+}
+
+private func unmatchedAgendaEvents(lessons: [DiaryEntry], dateKey: String, events: [DiaryEntry]) -> [DiaryEntry] {
+    let matchedIDs = Set(lessons.flatMap { matchingAgendaEvents(for: $0, on: dateKey, from: events).map(\.id) })
+    return events.filter { !matchedIDs.contains($0.id) }
+        .sorted { ($0.details["Time"] ?? "") < ($1.details["Time"] ?? "") }
+}
+
+private struct AgendaEventCard: View {
+    let event: DiaryEntry
+    let language: AppLanguage
+    let palette: DiaryPalette
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(event.details["Time"].flatMap { $0.isEmpty ? nil : $0 } ?? (language == .polish ? "Wpis" : "Event"))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.secondary).frame(width: 48, alignment: .leading).padding(.top, 2)
+            Rectangle().fill(palette.border).frame(width: 2)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(friendlyDisplayText(event.title)).font(.system(size: 14, weight: .semibold)).foregroundStyle(palette.primary)
+                let description = event.details["Description"] ?? ""
+                if !description.isEmpty && friendlyDisplayText(description) != friendlyDisplayText(event.title) {
+                    Text(friendlyDisplayText(description)).font(.system(size: 12)).foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                let subject = event.details["Subject"] ?? ""
+                if !subject.isEmpty {
+                    Text(friendlyDisplayText(subject)).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.secondary)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(13).background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border, lineWidth: 1))
     }
@@ -629,7 +977,8 @@ private struct EntryRow: View {
     let entry: DiaryEntry
     let language: AppLanguage
     let palette: DiaryPalette
-    private var heading: String { entry.section == .grade && !entry.subtitle.isEmpty ? entry.subtitle : entry.title
+    private var heading: String {
+        friendlyDisplayText(entry.section == .grade && !entry.subtitle.isEmpty ? entry.subtitle : entry.title)
     }
 
     var body: some View {
@@ -645,8 +994,10 @@ private struct EntryRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(heading)
                     .font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.primary).lineLimit(2)
-                if entry.section != .grade && !entry.subtitle.isEmpty { Text(entry.subtitle).font(.system(size: 13)).foregroundStyle(palette.secondary).lineLimit(3) }
-                if !entry.date.isEmpty { Text(entry.date).font(.system(size: 11)).foregroundStyle(palette.secondary) }
+                if entry.section != .grade && !entry.subtitle.isEmpty {
+                    Text(friendlyDisplayText(entry.subtitle)).font(.system(size: 13)).foregroundStyle(palette.secondary).lineLimit(3)
+                }
+                if !entry.date.isEmpty { Text(friendlyDateText(entry.date, language)).font(.system(size: 11)).foregroundStyle(palette.secondary) }
             }
             Spacer(minLength: 0)
             if entry.section == .grade {
@@ -654,6 +1005,33 @@ private struct EntryRow: View {
             }
         }
     }
+}
+
+private func friendlyDisplayText(_ value: String) -> String {
+    let parts = value.components(separatedBy: " · ").map { part -> String in
+        guard part.range(of: "^[A-Z0-9]+(?:_[A-Z0-9]+)+$", options: .regularExpression) != nil else { return part }
+        return part.split(separator: "_").enumerated().map { index, word in
+            index == 0 ? word.lowercased().capitalized : word.lowercased()
+        }.joined(separator: " ")
+    }
+    return parts.joined(separator: " · ").trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private func friendlyDateText(_ value: String, _ language: AppLanguage) -> String {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    let isoFormatter = ISO8601DateFormatter()
+    let date = isoFormatter.date(from: trimmed) ?? {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd"
+        return parser.date(from: String(trimmed.prefix(10)))
+    }()
+    guard let date else { return friendlyDisplayText(trimmed) }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: language.rawValue)
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .none
+    return formatter.string(from: date)
 }
 
 private func noteIndicatorColor(_ entry: DiaryEntry) -> Color {
@@ -730,11 +1108,15 @@ private struct TabBar: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(DiaryTab.allCases) { tab in
-                Button { selection = tab } label: {
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) { selection = tab }
+                } label: {
                     VStack(spacing: 5) {
                         Image(systemName: tab.symbol).font(.system(size: 17, weight: selection == tab ? .semibold : .regular))
+                            .scaleEffect(selection == tab ? 1.08 : 1)
                         Text(tab.title(language)).font(.system(size: 9, weight: selection == tab ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.7)
                     }.foregroundStyle(selection == tab ? palette.primary : palette.secondary)
+                        .animation(.snappy(duration: 0.22), value: selection)
                         .frame(maxWidth: .infinity).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
@@ -773,7 +1155,8 @@ private func translatedField(_ key: String, _ language: AppLanguage) -> String {
                   "Semester": "Semestr", "LessonNo": "Numer lekcji", "HourFrom": "Od", "HourTo": "Do",
                   "Topic": "Temat", "Text": "Treść", "DueDate": "Termin", "DateFrom": "Od", "DateTo": "Do",
                   "TimeFrom": "Godzina", "Positive": "Rodzaj", "IsCancelled": "Lekcja odwołana", "IsSubstitutionClass": "Zastępstwo",
-                  "OrgDate": "Pierwotna data", "OrgLessonNo": "Pierwotny numer lekcji", "Original subject": "Pierwotny przedmiot"]
+                  "OrgDate": "Pierwotna data", "OrgLessonNo": "Pierwotny numer lekcji", "Original subject": "Pierwotny przedmiot",
+                  "Original teacher": "Poprzedni nauczyciel", "Description": "Opis", "LessonNo": "Numer lekcji"]
     let english = ["Teacher": "Teacher", "Subject": "Subject", "Category": "Category", "Weight": "Weight",
                    "Comments": "Teacher's comment", "Sentiment": "Type", "Lesson": "Lesson", "Presence": "Counts as present",
                    "Due date": "Due date", "Time": "Time", "Content": "Content", "Grade": "Grade", "Date": "Date",
@@ -782,7 +1165,8 @@ private func translatedField(_ key: String, _ language: AppLanguage) -> String {
                    "Semester": "Semester", "LessonNo": "Lesson number", "HourFrom": "Starts", "HourTo": "Ends",
                    "Topic": "Topic", "Text": "Text", "DueDate": "Due date", "DateFrom": "From", "DateTo": "To",
                    "TimeFrom": "Time", "Positive": "Type", "IsCancelled": "Cancelled", "IsSubstitutionClass": "Substitution",
-                   "OrgDate": "Original date", "OrgLessonNo": "Original lesson number", "Original subject": "Original subject"]
+                   "OrgDate": "Original date", "OrgLessonNo": "Original lesson number", "Original subject": "Original subject",
+                   "Original teacher": "Previous teacher", "Description": "Description", "LessonNo": "Lesson number"]
     return (language == .polish ? polish[key] : english[key]) ?? key
 }
 
