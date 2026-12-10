@@ -97,6 +97,7 @@ private struct DiaryPalette {
     var primary: Color { isDark ? .white : Color(hex: 0x171717) }
     var secondary: Color { isDark ? Color(hex: 0xB8B8B8) : Color(hex: 0x666666) }
     var border: Color { isDark ? Color(hex: 0x383838) : Color(hex: 0xE5E5E5) }
+    var accentSurface: Color { isDark ? Color(hex: 0x292929) : Color(hex: 0xE7E7E7) }
 }
 
 private struct LoginScreen: View {
