@@ -123,7 +123,8 @@ private struct LoginScreen: View {
                     .font(.system(size: 30, weight: .medium)).foregroundStyle(palette.primary)
                     .frame(width: 72, height: 72).background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
                     .overlay(RoundedRectangle(cornerRadius: 24).stroke(palette.border, lineWidth: 1))
-                Text(language == .polish ? "Dziennik" : "Diary").font(.system(size: 30, weight: .bold)).foregroundStyle(palette.primary)
+                Text("librcust").font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(palette.primary)
+                Text("vorzik").font(.system(size: 11, weight: .semibold, design: .rounded)).tracking(2).foregroundStyle(palette.secondary)
                 Text(language == .polish ? "Zaloguj się do LIBRUS Synergia" : "Sign in to LIBRUS Synergia")
                     .font(.system(size: 14)).foregroundStyle(palette.secondary)
             }
@@ -171,37 +172,83 @@ private struct DashboardScreen: View {
     let palette: DiaryPalette
     let onNotifications: () -> Void
 
+    private var todayKey: String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+    private var todayLessons: [DiaryEntry] {
+        store.entries(in: .timetable).filter { $0.date.hasPrefix(todayKey) }
+            .sorted { ($0.details["HourFrom"] ?? "") < ($1.details["HourFrom"] ?? "") }
+    }
+    private var todaySubstitutions: [DiaryEntry] {
+        store.entries(in: .substitution).filter {
+            ($0.details["Date"] ?? $0.date).hasPrefix(todayKey) || ($0.details["OrgDate"] ?? "").hasPrefix(todayKey)
+        }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .top) {
-                    Header(title: language == .polish ? "Dzień dobry" : "Good morning",
-                           subtitle: Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: language.rawValue))), palette: palette)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Image("BrandMark").resizable().scaledToFit().padding(7)
+                        .frame(width: 48, height: 48).background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("librcust").font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(palette.primary)
+                        Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: language.rawValue))))
+                            .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                    }
                     Spacer()
                     Button(action: onNotifications) {
-                        Image(systemName: "bell.badge").font(.system(size: 18))
-                            .foregroundStyle(palette.primary).frame(width: 44, height: 44)
-                            .background(palette.surface, in: Circle()).overlay(Circle().stroke(palette.border, lineWidth: 1))
+                        Image(systemName: "bell.badge").font(.system(size: 18)).foregroundStyle(palette.primary)
+                            .frame(width: 44, height: 44).background(palette.surface, in: Circle())
+                            .overlay(Circle().stroke(palette.border, lineWidth: 1))
                     }
                 }
                 if store.isLoading { ProgressView().tint(palette.primary) }
                 if let error = store.errorMessage { ErrorCard(message: error, palette: palette) }
-                if store.entries.isEmpty && !store.isLoading {
-                    EmptyCard(text: language == .polish ? "Brak danych. Pociągnij w dół, aby odświeżyć." : "No data yet. Pull down to refresh.", palette: palette)
-                } else {
-                    VStack(alignment: .leading, spacing: 14) {
-                        SectionHeading(title: language == .polish ? "Ostatnia aktywność" : "Recent activity", trailing: "", palette: palette)
-                        ForEach(store.entries.prefix(8)) { entry in EntryRow(entry: entry, language: language, palette: palette) }
+
+                VStack(alignment: .leading, spacing: 13) {
+                    HStack {
+                        SectionHeading(title: language == .polish ? "Plan na dziś" : "Today's schedule", trailing: "", palette: palette)
+                        Spacer()
+                        Text("\(todayLessons.count) \(language == .polish ? "lekcji" : "lessons")")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(palette.secondary)
                     }
-                    .padding(18).cardStyle(palette)
+                    if todayLessons.isEmpty && todaySubstitutions.isEmpty {
+                        EmptyCard(text: language == .polish ? "Brak lekcji na dziś" : "No lessons today", palette: palette)
+                    }
+                    ForEach(todayLessons) { lesson in
+                        let number = lesson.details["LessonNo"] ?? lesson.details["Lesson"] ?? ""
+                        let replacement = todaySubstitutions.first {
+                            ($0.details["OrgLessonNo"] ?? $0.details["Lesson"] ?? "") == number && !number.isEmpty
+                        }
+                        TimetableCard(entry: lesson, substitution: replacement, language: language, palette: palette)
+                    }
+                    ForEach(todaySubstitutions.filter { item in
+                        let originalNumber = item.details["OrgLessonNo"] ?? item.details["Lesson"] ?? ""
+                        return originalNumber.isEmpty || !todayLessons.contains { ($0.details["LessonNo"] ?? "") == originalNumber }
+                    }) { TimetableCard(entry: $0, substitution: $0, language: language, palette: palette) }
+                }.padding(17).cardStyle(palette)
+
+                HStack(spacing: 10) {
+                    SummaryTile(title: language == .polish ? "Oceny" : "Grades", value: "\(store.entries(in: .grade).count)", symbol: "star", palette: palette)
+                    SummaryTile(title: "Uwagi", value: "\(store.entries(in: .note).count)", symbol: "text.bubble", palette: palette)
+                    SummaryTile(title: language == .polish ? "Obecności" : "Attendance", value: "\(store.entries(in: .attendance).count)", symbol: "checkmark.circle", palette: palette)
+                }
+
+                let recentGrades = Array(store.entries(in: .grade).prefix(3))
+                if !recentGrades.isEmpty {
+                    VStack(alignment: .leading, spacing: 13) {
+                        SectionHeading(title: language == .polish ? "Ostatnie oceny" : "Recent grades", trailing: "", palette: palette)
+                        ForEach(recentGrades) { EntryRow(entry: $0, language: language, palette: palette) }
+                    }.padding(17).cardStyle(palette)
                 }
                 if let lastSync = store.lastSync {
-                    Text((language == .polish ? "Ostatnia synchronizacja · " : "Last synced · ") + lastSync.formatted(date: .omitted, time: .shortened))
+                    Text((language == .polish ? "Synchronizacja · " : "Last synced · ") + lastSync.formatted(date: .omitted, time: .shortened))
                         .font(.system(size: 11)).foregroundStyle(palette.secondary)
                 }
             }.padding(20)
-        }
-        .refreshable { await store.sync() }
+        }.refreshable { await store.sync() }
     }
 }
 
@@ -211,35 +258,127 @@ private struct EntryListScreen: View {
     let language: AppLanguage
     let palette: DiaryPalette
     @State private var selectedEntry: DiaryEntry?
+    @State private var selectedSubject: String?
+    @State private var selectedCategory: String?
+    @State private var selectedDay = Date()
+
+    private var subjects: [String] {
+        Array(Set(store.entries(in: .grade).compactMap { $0.details["Subject"] }.filter { !$0.isEmpty })).sorted()
+    }
+    private var categories: [String] {
+        let source = store.entries(in: .grade).filter { selectedSubject == nil || $0.details["Subject"] == selectedSubject }
+        return Array(Set(source.compactMap { $0.details["Category"] }.filter { !$0.isEmpty })).sorted()
+    }
+    private var dayKey: String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: selectedDay)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+    private var weekdays: [Date] {
+        (0..<5).compactMap { Calendar(identifier: .iso8601).date(byAdding: .day, value: $0, to: store.weekStart) }
+    }
+    private var lessons: [DiaryEntry] {
+        store.entries(in: .timetable).filter { $0.date.hasPrefix(dayKey) }
+            .sorted { ($0.details["HourFrom"] ?? "") < ($1.details["HourFrom"] ?? "") }
+    }
+    private var substitutions: [DiaryEntry] {
+        store.entries(in: .substitution).filter {
+            ($0.details["Date"] ?? $0.date).hasPrefix(dayKey) || ($0.details["OrgDate"] ?? "").hasPrefix(dayKey)
+        }
+    }
+    private var filteredEntries: [DiaryEntry] {
+        store.entries(in: section).filter {
+            (selectedSubject == nil || $0.details["Subject"] == selectedSubject) &&
+            (selectedCategory == nil || $0.details["Category"] == selectedCategory)
+        }
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Header(title: section.title(language), subtitle: "\(store.entries(in: section).count)", palette: palette)
+                Header(title: section.title(language), subtitle: section == .timetable ? (language == .polish ? "Twój tydzień" : "Your week") : "\(filteredEntries.count)", palette: palette)
                 if section == .timetable {
                     HStack {
-                        Button { Task { await store.shiftWeek(by: -1) } } label: { Image(systemName: "chevron.left") }
+                        Button {
+                            selectedDay = Calendar(identifier: .iso8601).date(byAdding: .weekOfYear, value: -1, to: selectedDay) ?? selectedDay
+                            Task { await store.shiftWeek(by: -1) }
+                        } label: { Image(systemName: "chevron.left") }
                         Spacer()
-                        let end = Calendar(identifier: .iso8601).date(byAdding: .day, value: 6, to: store.weekStart) ?? store.weekStart
+                        let end = Calendar(identifier: .iso8601).date(byAdding: .day, value: 4, to: store.weekStart) ?? store.weekStart
                         Text("\(store.weekStart.formatted(.dateTime.day().month(.abbreviated))) – \(end.formatted(.dateTime.day().month(.abbreviated)))")
                             .font(.system(size: 13, weight: .medium)).foregroundStyle(palette.secondary)
                         Spacer()
-                        Button { Task { await store.shiftWeek(by: 1) } } label: { Image(systemName: "chevron.right") }
+                        Button {
+                            selectedDay = Calendar(identifier: .iso8601).date(byAdding: .weekOfYear, value: 1, to: selectedDay) ?? selectedDay
+                            Task { await store.shiftWeek(by: 1) }
+                        } label: { Image(systemName: "chevron.right") }
+                    }.font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.primary).disabled(store.isLoading)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(weekdays, id: \.self) { day in
+                                let active = Calendar.current.isDate(day, inSameDayAs: selectedDay)
+                                Button { selectedDay = day } label: {
+                                    VStack(spacing: 4) {
+                                        Text(day.formatted(.dateTime.weekday(.abbreviated).locale(Locale(identifier: language.rawValue))).uppercased())
+                                            .font(.system(size: 10, weight: .semibold))
+                                        Text(day.formatted(.dateTime.day())).font(.system(size: 15, weight: .bold))
+                                    }
+                                    .foregroundStyle(active ? palette.background : palette.primary)
+                                    .frame(width: 54, height: 58)
+                                    .background(active ? palette.primary : palette.surface, in: RoundedRectangle(cornerRadius: 16))
+                                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border, lineWidth: active ? 0 : 1))
+                                }.buttonStyle(.plain)
+                            }
+                        }
                     }
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.primary)
-                    .disabled(store.isLoading)
                 }
-                let values = store.entries(in: section)
-                if values.isEmpty {
-                    let unavailable = store.unavailableSections.contains(section)
-                    EmptyCard(text: unavailable
-                              ? (language == .polish ? "Moduł niedostępny dla tego konta lub chwilowo nie odpowiada." : "This account may not have access to the module, or it is temporarily unavailable.")
-                              : (language == .polish ? "Brak wpisów." : "No entries."), palette: palette)
+                if section == .grade {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Menu {
+                                Button(language == .polish ? "Wszystkie przedmioty" : "All subjects") { selectedSubject = nil; selectedCategory = nil }
+                                ForEach(subjects, id: \.self) { subject in Button(subject) { selectedSubject = subject; selectedCategory = nil } }
+                            } label: {
+                                FilterChipLabel(title: selectedSubject ?? (language == .polish ? "Przedmiot" : "Subject"), selected: selectedSubject != nil, palette: palette)
+                            }
+                            Menu {
+                                Button(language == .polish ? "Wszystkie kategorie" : "All categories") { selectedCategory = nil }
+                                ForEach(categories, id: \.self) { category in Button(category) { selectedCategory = category } }
+                            } label: {
+                                FilterChipLabel(title: selectedCategory ?? (language == .polish ? "Kategoria" : "Category"), selected: selectedCategory != nil, palette: palette)
+                            }
+                        }
+                    }
                 }
-                ForEach(values) { entry in
-                    Button { selectedEntry = entry } label: {
-                        EntryRow(entry: entry, language: language, palette: palette).padding(16).cardStyle(palette)
-                    }.buttonStyle(.plain)
+
+                if section == .timetable {
+                    if lessons.isEmpty && substitutions.isEmpty {
+                        EmptyCard(text: store.unavailableSections.contains(.timetable)
+                                  ? (language == .polish ? "Plan jest chwilowo niedostępny." : "The timetable is temporarily unavailable.")
+                                  : (language == .polish ? "Brak lekcji w tym dniu" : "No lessons on this day"), palette: palette)
+                    }
+                    ForEach(lessons) { lesson in
+                        let number = lesson.details["LessonNo"] ?? lesson.details["Lesson"] ?? ""
+                        let replacement = substitutions.first {
+                            ($0.details["OrgLessonNo"] ?? $0.details["Lesson"] ?? "") == number && !number.isEmpty
+                        }
+                        TimetableCard(entry: lesson, substitution: replacement, language: language, palette: palette)
+                    }
+                    ForEach(substitutions.filter { item in
+                        let originalNumber = item.details["OrgLessonNo"] ?? item.details["Lesson"] ?? ""
+                        return originalNumber.isEmpty || !lessons.contains { ($0.details["LessonNo"] ?? "") == originalNumber }
+                    }) { TimetableCard(entry: $0, substitution: $0, language: language, palette: palette) }
+                } else {
+                    if filteredEntries.isEmpty {
+                        let unavailable = store.unavailableSections.contains(section)
+                        EmptyCard(text: unavailable
+                                  ? (language == .polish ? "Moduł chwilowo niedostępny dla tego konta." : "This module is temporarily unavailable for this account.")
+                                  : (language == .polish ? "Brak wpisów." : "No entries."), palette: palette)
+                    }
+                    ForEach(filteredEntries) { entry in
+                        Button { selectedEntry = entry } label: {
+                            EntryRow(entry: entry, language: language, palette: palette).padding(16).cardStyle(palette)
+                        }.buttonStyle(.plain)
+                    }
                 }
                 if let error = store.errorMessage { ErrorCard(message: error, palette: palette) }
             }.padding(20)
@@ -248,6 +387,12 @@ private struct EntryListScreen: View {
         .sheet(item: $selectedEntry) { entry in
             EntryDetailScreen(entry: entry, store: store, language: language, palette: palette)
                 .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }
+        .onAppear {
+            if !weekdays.contains(where: { Calendar.current.isDate($0, inSameDayAs: selectedDay) }),
+               let firstWeekday = weekdays.first {
+                selectedDay = firstWeekday
+            }
         }
     }
 }
@@ -396,6 +541,89 @@ private struct EntryDetailScreen: View {
     }
 }
 
+private struct SummaryTile: View {
+    let title: String
+    let value: String
+    let symbol: String
+    let palette: DiaryPalette
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(palette.secondary)
+            Text(value).font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(palette.primary)
+            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.secondary).lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(13).background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(palette.border, lineWidth: 1))
+    }
+}
+
+private struct FilterChipLabel: View {
+    let title: String
+    let selected: Bool
+    let palette: DiaryPalette
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(title).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+        }.font(.system(size: 12, weight: .medium)).foregroundStyle(palette.primary)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(selected ? palette.accentSurface : palette.surface, in: Capsule())
+            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+    }
+}
+
+private struct TimetableCard: View {
+    let entry: DiaryEntry
+    let substitution: DiaryEntry?
+    let language: AppLanguage
+    let palette: DiaryPalette
+
+    private var isSubstitution: Bool { substitution != nil || entry.section == .substitution || entry.details["IsSubstitutionClass"] == "true" }
+    private var info: DiaryEntry { entry.section == .substitution ? entry : (substitution ?? entry) }
+    private var start: String { entry.details["HourFrom"] ?? info.details["HourFrom"] ?? "" }
+    private var end: String { entry.details["HourTo"] ?? info.details["HourTo"] ?? "" }
+    private var original: String {
+        substitution?.details["Original subject"] ?? substitution?.details["OriginalSubject"]
+            ?? entry.details["Original subject"] ?? ""
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 3) {
+                Text(start.isEmpty ? (info.details["LessonNo"] ?? info.details["Lesson"] ?? "—") : start)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                if !end.isEmpty { Text(end).font(.system(size: 10)).foregroundStyle(palette.secondary) }
+            }.foregroundStyle(palette.primary).frame(width: 48, alignment: .leading).padding(.top, 2)
+            Rectangle().fill(isSubstitution ? palette.primary : palette.border).frame(width: 2)
+            VStack(alignment: .leading, spacing: 5) {
+                if isSubstitution {
+                    Text(language == .polish ? "ZASTĘPSTWO" : "SUBSTITUTION")
+                        .font(.system(size: 9, weight: .bold)).tracking(1.1).foregroundStyle(palette.secondary)
+                }
+                Text(entry.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.primary)
+                    .strikethrough(entry.section == .timetable && substitution != nil, color: palette.secondary)
+                if let substitution, entry.section == .timetable {
+                    Text(substitution.title).font(.system(size: 14, weight: .bold)).foregroundStyle(palette.primary)
+                    if !original.isEmpty {
+                        Text((language == .polish ? "Było: " : "Was: ") + original)
+                            .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    }
+                    if !substitution.subtitle.isEmpty { Text(substitution.subtitle).font(.system(size: 11)).foregroundStyle(palette.secondary) }
+                } else {
+                    if isSubstitution && !original.isEmpty {
+                        Text((language == .polish ? "Było: " : "Was: ") + original)
+                            .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    }
+                    if !entry.subtitle.isEmpty {
+                        Text(entry.subtitle).font(.system(size: 12)).foregroundStyle(palette.secondary).lineLimit(2)
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if isSubstitution { Image(systemName: "arrow.triangle.swap").font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.primary) }
+        }.padding(13).background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.border, lineWidth: 1))
+    }
+}
+
 private struct EntryRow: View {
     let entry: DiaryEntry
     let language: AppLanguage
@@ -405,8 +633,14 @@ private struct EntryRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 13) {
-            Image(systemName: icon(for: entry.section)).font(.system(size: 15, weight: .medium))
-                .foregroundStyle(palette.primary).frame(width: 36, height: 36).background(palette.background, in: Circle())
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: icon(for: entry.section)).font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(palette.primary).frame(width: 36, height: 36).background(palette.background, in: Circle())
+                if entry.section == .note {
+                    Circle().fill(noteIndicatorColor(entry)).frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(palette.surface, lineWidth: 2)).offset(x: 1, y: -1)
+                }
+            }
             VStack(alignment: .leading, spacing: 5) {
                 Text(heading)
                     .font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.primary).lineLimit(2)
@@ -419,6 +653,18 @@ private struct EntryRow: View {
             }
         }
     }
+}
+
+private func noteIndicatorColor(_ entry: DiaryEntry) -> Color {
+    let sentiment = (entry.details["Sentiment"] ?? "").lowercased()
+    let category = (entry.details["Category"] ?? "").lowercased()
+    if ["true", "1", "yes", "positive", "pozytywna", "pozytywny"].contains(sentiment) || category.contains("pozytyw") {
+        return Color(red: 0.16, green: 0.62, blue: 0.32)
+    }
+    if ["false", "0", "no", "negative", "negatywna", "negatywny"].contains(sentiment) || category.contains("negatyw") {
+        return Color(red: 0.84, green: 0.20, blue: 0.20)
+    }
+    return Color.gray
 }
 
 private struct DetailRow: View {
@@ -525,7 +771,8 @@ private func translatedField(_ key: String, _ language: AppLanguage) -> String {
                   "File status": "Status pliku", "Download path": "Plik", "Room": "Sala", "AddDate": "Dodano",
                   "Semester": "Semestr", "LessonNo": "Numer lekcji", "HourFrom": "Od", "HourTo": "Do",
                   "Topic": "Temat", "Text": "Treść", "DueDate": "Termin", "DateFrom": "Od", "DateTo": "Do",
-                  "TimeFrom": "Godzina", "Positive": "Rodzaj", "IsCancelled": "Lekcja odwołana", "IsSubstitutionClass": "Zastępstwo"]
+                  "TimeFrom": "Godzina", "Positive": "Rodzaj", "IsCancelled": "Lekcja odwołana", "IsSubstitutionClass": "Zastępstwo",
+                  "OrgDate": "Pierwotna data", "OrgLessonNo": "Pierwotny numer lekcji", "Original subject": "Pierwotny przedmiot"]
     let english = ["Teacher": "Teacher", "Subject": "Subject", "Category": "Category", "Weight": "Weight",
                    "Comments": "Teacher's comment", "Sentiment": "Type", "Lesson": "Lesson", "Presence": "Counts as present",
                    "Due date": "Due date", "Time": "Time", "Content": "Content", "Grade": "Grade", "Date": "Date",
@@ -533,7 +780,8 @@ private func translatedField(_ key: String, _ language: AppLanguage) -> String {
                    "File status": "File status", "Download path": "File", "Room": "Room", "AddDate": "Added",
                    "Semester": "Semester", "LessonNo": "Lesson number", "HourFrom": "Starts", "HourTo": "Ends",
                    "Topic": "Topic", "Text": "Text", "DueDate": "Due date", "DateFrom": "From", "DateTo": "To",
-                   "TimeFrom": "Time", "Positive": "Type", "IsCancelled": "Cancelled", "IsSubstitutionClass": "Substitution"]
+                   "TimeFrom": "Time", "Positive": "Type", "IsCancelled": "Cancelled", "IsSubstitutionClass": "Substitution",
+                   "OrgDate": "Original date", "OrgLessonNo": "Original lesson number", "Original subject": "Original subject"]
     return (language == .polish ? polish[key] : english[key]) ?? key
 }
 

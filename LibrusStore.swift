@@ -38,8 +38,8 @@ enum DiarySection: String, CaseIterable, Identifiable, Hashable, Codable {
         case (.library, .english): "Library"
         case (.freeDay, .polish): "Dni wolne"
         case (.freeDay, .english): "Days off"
-        case (.substitution, .polish): "Zmiany w planie"
-        case (.substitution, .english): "Timetable changes"
+        case (.substitution, .polish): "Zastępstwa"
+        case (.substitution, .english): "Substitutions"
         case (.luckyNumber, .polish): "Szczęśliwy numerek"
         case (.luckyNumber, .english): "Lucky number"
         }
@@ -85,7 +85,7 @@ final class LibrusStore: ObservableObject {
     init() {
         if let data = UserDefaults.standard.data(forKey: changesKey),
            let saved = try? JSONDecoder().decode([DiaryEntry].self, from: data) {
-            recentChanges = saved
+            recentChanges = saved.filter(Self.isNotificationEvent)
         }
     }
 
@@ -161,14 +161,15 @@ final class LibrusStore: ObservableObject {
             lastSync = Date()
             errorMessage = nil
             UserDefaults.standard.set(Array(Set(current.map(\.id)).suffix(2000)), forKey: seenKey)
-            if notify, !oldIDs.isEmpty, !newEntries.isEmpty {
+            let alertEntries = notify && !oldIDs.isEmpty ? newEntries.filter(Self.isNotificationEvent) : []
+            if !alertEntries.isEmpty {
                 var ids = Set<String>()
-                recentChanges = (newEntries + recentChanges).filter { ids.insert($0.id).inserted }.prefix(50).map { $0 }
+                recentChanges = (alertEntries + recentChanges).filter { ids.insert($0.id).inserted }.prefix(50).map { $0 }
                 if let data = try? JSONEncoder().encode(recentChanges) {
                     UserDefaults.standard.set(data, forKey: changesKey)
                 }
                 let rawLanguage = UserDefaults.standard.string(forKey: "appLanguage") ?? AppLanguage.polish.rawValue
-                await LocalDiaryNotifications.send(newEntries, language: AppLanguage(rawValue: rawLanguage) ?? .polish)
+                await LocalDiaryNotifications.send(alertEntries, language: AppLanguage(rawValue: rawLanguage) ?? .polish)
             }
         } catch {
             if generation == connectionGeneration { errorMessage = error.localizedDescription }
@@ -188,6 +189,21 @@ final class LibrusStore: ObservableObject {
 
     func entries(in section: DiarySection) -> [DiaryEntry] {
         entries.filter { $0.section == section }
+    }
+
+    private static func isNotificationEvent(_ entry: DiaryEntry) -> Bool {
+        switch entry.section {
+        case .grade, .note, .substitution:
+            return true
+        case .attendance:
+            let presence = (entry.details["Presence"] ?? "").lowercased()
+            if ["true", "1", "yes", "tak"].contains(presence) { return false }
+            if ["false", "0", "no", "nie"].contains(presence) { return true }
+            let title = entry.title.lowercased()
+            return ["nieobec", "spóź", "absen", "late"].contains { title.contains($0) }
+        default:
+            return false
+        }
     }
 
     func shiftWeek(by amount: Int) async {
@@ -392,6 +408,14 @@ final class LibrusStore: ObservableObject {
             title = string(lookup("Subjects", subjectId)?["Name"]) ?? "Lesson"
             subtitle = [string(row["HourFrom"]), personName(lookup("Users", teacherId)), string(lookup("Classrooms", roomId)?["Name"])].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             date = string(row["Date"]) ?? date
+            details["LessonNo"] = string(row["LessonNo"]) ?? ""
+            details["HourFrom"] = string(row["HourFrom"]) ?? ""
+            details["HourTo"] = string(row["HourTo"]) ?? ""
+            let substitutionFlag = string(row["IsSubstitutionClass"])?.lowercased() ?? ""
+            details["IsSubstitutionClass"] = ["true", "1", "yes", "tak"].contains(substitutionFlag) ? "true" : "false"
+            details["Original subject"] = string(row["OrgSubjectName"])
+                ?? string((row["OrgSubject"] as? [String: Any])?["Name"])
+                ?? string(lookup("Subjects", refId(row["OrgSubject"]))?["Name"]) ?? ""
         case .homework:
             title = string(row["Topic"]) ?? "Homework"
             subtitle = string(row["Text"]) ?? ""
@@ -443,11 +467,24 @@ final class LibrusStore: ObservableObject {
             title = string(row["Name"]) ?? "Day off"
             subtitle = [string(row["DateFrom"]), string(row["DateTo"])].compactMap { $0 }.joined(separator: " – ")
         case .substitution:
-            title = (row["IsCancelled"] as? Bool == true) ? "Cancelled lesson" : "Substitution"
-            subtitle = [string(row["OrgDate"]), string(row["OrgLessonNo"]), string(row["ClassroomSymbol"])].compactMap { $0 }.joined(separator: " · ")
+            let cancelled = (row["IsCancelled"] as? Bool == true) || string(row["IsCancelled"]) == "1"
+            let subjectName = string(row["SubjectName"])
+                ?? string((row["Subject"] as? [String: Any])?["Name"])
+                ?? string(lookup("Subjects", refId(row["Subject"]))?["Name"])
+            title = cancelled ? "Cancelled lesson" : (subjectName ?? "Substitution")
+            let substitutionTeacher = personName(lookup("Users", refId(row["Teacher"])))
+            subtitle = [string(row["HourFrom"]), substitutionTeacher, string(row["ClassroomSymbol"])].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             details["Date"] = string(row["Date"]) ?? ""
             details["Lesson"] = string(row["LessonNo"]) ?? ""
             details["Room"] = string(row["ClassroomSymbol"]) ?? ""
+            details["OrgDate"] = string(row["OrgDate"]) ?? ""
+            details["OrgLessonNo"] = string(row["OrgLessonNo"]) ?? ""
+            details["Original subject"] = string(row["OrgSubjectName"])
+                ?? string((row["OrgSubject"] as? [String: Any])?["Name"])
+                ?? string(lookup("Subjects", refId(row["OrgSubject"]))?["Name"]) ?? ""
+            details["Teacher"] = substitutionTeacher
+            details["HourFrom"] = string(row["HourFrom"]) ?? ""
+            details["HourTo"] = string(row["HourTo"]) ?? ""
         case .luckyNumber:
             title = string(row["LuckyNumber"]) ?? "—"
             subtitle = string(row["LuckyNumberDay"]) ?? ""
@@ -571,7 +608,7 @@ private enum LocalDiaryNotifications {
             let content = UNMutableNotificationContent()
             content.title = entry.section.title(language)
             content.body = "\(entry.title) · \(entry.subtitle)"
-            content.sound = .default
+            content.sound = UNNotificationSound(named: UNNotificationSoundName("vorzik-notification.caf"))
             let request = UNNotificationRequest(identifier: entry.id, content: content, trigger: nil)
             try? await center.add(request)
         }

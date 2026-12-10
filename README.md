@@ -1,20 +1,21 @@
-# Dziennik — iOS app
+# librcust — iOS app
 
-This is a native SwiftUI iOS app project. Open `LibrusDiary.xcodeproj` in Xcode on a Mac and run the `LibrusDiary` target.
+librcust is a native SwiftUI iOS diary app branded by vorzik. Open `LibrusDiary.xcodeproj` in Xcode on a Mac and run the `LibrusDiary` target.
 
 ## Unsigned IPA from GitHub Actions
 
-The `iOS unsigned IPA` workflow builds the device app without code signing, packages it as `LibrusDiary-unsigned.ipa`, and publishes it as a workflow artifact. Download the artifact from the completed Actions run.
+The `iOS unsigned IPA` workflow builds the device app without code signing, packages it as `librcust-unsigned.ipa`, and publishes it as a workflow artifact. Download the artifact from the completed Actions run.
 
 The IPA is unsigned and cannot be installed directly on an iPhone. It must be signed with a development or distribution certificate and a matching provisioning profile before installation. This workflow does not need Apple signing secrets.
 
 ## Implemented
 
-- Polish and English UI, monochrome light/dark themes.
+- Polish and English UI, monochrome light/dark themes, custom vorzik mark and librcust app icon.
 - Synergia sign-in using its current cookie/OAuth portal flow. Optional saved credentials are kept in the iOS Keychain; requests go from the app directly to Librus.
 - Read and display data from Synergia's undocumented gateway: standard, point, descriptive and behaviour grades; grade comments and teachers; uwagi; attendance and justifications; weekly timetable; homework and agenda; messages and message details; school notices; trips, files, library loans, days off, timetable changes, completed lessons, and lucky number.
 - Session refresh, pull-to-refresh, refresh on app activation, and a 15-minute foreground sync interval.
-- Local notifications for newly observed records after the initial sync, subject to notification permission.
+- Subject and grade-category filters, a weekday timetable with linked substitutions, and colored positive/negative/neutral markers for uwagi.
+- Local notifications only for new grades, uwagi, substitutions, and absences. They use the provided GTA V alert converted to an iOS-compatible CAF during the Xcode build.
 
 ## Limits
 
