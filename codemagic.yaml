@@ -5,32 +5,18 @@ workflows:
     instance_type: mac_mini_m2
     environment:
       xcode: latest
+    triggering:
+      events:
+        - push
+        - pull_request
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: false
+      cancel_previous_builds: true
     scripts:
-      - name: Build iOS app without code signing
-        script: |
-          set -euo pipefail
-          xcodebuild \
-            -project "$CM_BUILD_DIR/LibrusDiary.xcodeproj" \
-            -scheme "LibrusDiary" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath "$CM_BUILD_DIR/build/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
-      - name: Package unsigned IPA
-        script: |
-          set -euo pipefail
-          PRODUCTS_DIR="$CM_BUILD_DIR/build/DerivedData/Build/Products/Release-iphoneos"
-          APP_PATH="$(find "$PRODUCTS_DIR" -maxdepth 1 -type d -name '*.app' -print -quit)"
-          IPA_DIR="$CM_BUILD_DIR/build/ipa"
-          test -n "$APP_PATH"
-          mkdir -p "$IPA_DIR/Payload"
-          cp -R "$APP_PATH" "$IPA_DIR/Payload/librcust.app"
-          /usr/bin/ditto -c -k --sequesterRsrc --keepParent \
-            "$IPA_DIR/Payload" \
-            "$CM_BUILD_DIR/build/librcust-unsigned.ipa"
+      - name: Build and package unsigned IPA
+        script: bash scripts/build-unsigned-ipa.sh
     artifacts:
       - build/librcust-unsigned.ipa
-      - /tmp/xcodebuild_logs/*.log
+      - build/xcodebuild.log

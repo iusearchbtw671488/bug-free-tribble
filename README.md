@@ -4,7 +4,7 @@ librcust is a native SwiftUI iOS diary app branded by vorzik. Open `LibrusDiary.
 
 ## Unsigned IPA from GitHub Actions
 
-The `iOS unsigned IPA` workflow builds the device app without code signing, packages it as `librcust-unsigned.ipa`, and publishes it as a workflow artifact. Download the artifact from the completed Actions run.
+GitHub Actions and Codemagic both call `scripts/build-unsigned-ipa.sh` to build the device app without code signing and package `librcust-unsigned.ipa`. Both also publish the Xcode build log so compiler errors can be downloaded when a build fails.
 
 The IPA is unsigned and cannot be installed directly on an iPhone. It must be signed with a development or distribution certificate and a matching provisioning profile before installation. This workflow does not need Apple signing secrets.
 
